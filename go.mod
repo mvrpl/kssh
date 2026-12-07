@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.26
-	github.com/aws/aws-sdk-go-v2/service/kms v1.63.1
+	github.com/aws/aws-sdk-go-v2/service/kms v1.63.3
 	github.com/demille/termsize v0.0.0-20150408082641-b7100f0f89cc
 	golang.org/x/crypto v0.59.0
 	golang.org/x/term v0.48.0
