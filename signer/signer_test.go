@@ -14,6 +14,13 @@ import (
 	kms "github.com/aws/aws-sdk-go-v2/service/kms"
 )
 
+func getEnv(key, fallback string) string {
+	if value, exists := os.LookupEnv(key); exists {
+		return value
+	}
+	return fallback
+}
+
 func TestSigner(t *testing.T) {
 	ctx := context.Background()
 

@@ -25,11 +25,13 @@ import (
 	"golang.org/x/term"
 )
 
+var version = "2.0.0"
+
 func getEnv(key, fallback string) string {
-    if value, exists := os.LookupEnv(key); exists {
-        return value
-    }
-    return fallback
+	if value, exists := os.LookupEnv(key); exists {
+		return value
+	}
+	return fallback
 }
 
 var kmsKeyAlias = os.Getenv("KSSH_KEY")
@@ -40,9 +42,10 @@ var defaultUsername = func() string {
 }()
 
 var (
-	username = flag.String("l", defaultUsername, "Specifies the user to log in as on the remote machine.")
-	port     = flag.Int("p", 22, "Port to connect to on the remote host.")
-	key      = flag.String("i", kmsKeyAlias, "Selects a AWS KMS resource Alias.")
+	username    = flag.String("l", defaultUsername, "Specifies the user to log in as on the remote machine.")
+	port        = flag.Int("p", 22, "Port to connect to on the remote host.")
+	key         = flag.String("i", kmsKeyAlias, "Selects a AWS KMS resource Alias.")
+	showVersion = flag.Bool("version", false, "print version information")
 
 	printAuthorizedKey = flag.Bool("authorized_key", false, `print authorized_key (public key)
 You can copy the public key to ~/.ssh/authorized_keys in your home directory on the remote machine.`)
@@ -50,6 +53,11 @@ You can copy the public key to ~/.ssh/authorized_keys in your home directory on 
 
 func main() {
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("kssh version %s\n", version)
+		os.Exit(0)
+	}
 
 	if *key == "" {
 		fmt.Println("Please set kms key")
@@ -104,7 +112,11 @@ func main() {
 }
 
 func addHostKey(remote net.Addr, pubKey ssh.PublicKey) error {
-	khFilePath := filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		panic(fmt.Errorf("não foi possível obter o diretório home: %w", err))
+	}
+	khFilePath := filepath.Join(home, ".ssh", "known_hosts")
 
 	f, fErr := os.OpenFile(khFilePath, os.O_APPEND|os.O_WRONLY, 0600)
 	if fErr != nil {
@@ -118,8 +130,12 @@ func addHostKey(remote net.Addr, pubKey ssh.PublicKey) error {
 }
 
 func createKnownHosts() {
-	khFilePath := filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts")
-	_, err := os.Stat(khFilePath)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		panic(fmt.Errorf("não foi possível obter o diretório home: %w", err))
+	}
+	khFilePath := filepath.Join(home, ".ssh", "known_hosts")
+	_, err = os.Stat(khFilePath)
 	if os.IsNotExist(err) {
 		fmt.Printf("File %s does not exist.\n", khFilePath)
 	}
@@ -170,7 +186,15 @@ func run(ctx context.Context, signer ssh.Signer, user, host string, port int) er
 		Auth: []ssh.AuthMethod{
 			ssh.PublicKeys(signer),
 		},
-		Timeout:         5 * time.Second,
+		Timeout: 5 * time.Second,
+		HostKeyAlgorithms: []string{
+			ssh.KeyAlgoMLDSA44Ed25519,
+			ssh.KeyAlgoECDSA384,
+		},
+		KeyExchanges: []string{
+			ssh.KeyExchangeMLKEM768X25519,
+			ssh.KeyExchangeECDHP384,
+		},
 		HostKeyCallback: hostKeyCallback(),
 	}
 

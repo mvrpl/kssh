@@ -3,71 +3,83 @@ package signer
 import (
 	"context"
 	"crypto"
+	"crypto/mldsa"
 	"crypto/x509"
 	"fmt"
 	"io"
 	"time"
 
-	kms "github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 )
+
+func parseMLDSAPublicKey(derBytes []byte) (crypto.PublicKey, error) {
+	pub, err := x509.ParsePKIXPublicKey(derBytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse PKIX public key: %w", err)
+	}
+
+	switch pub.(type) {
+	case *mldsa.PublicKey:
+		return pub, nil
+	default:
+		return nil, fmt.Errorf("unexpected public key type: %T", pub)
+	}
+}
 
 type Signer struct {
 	keyId       string
 	client      *kms.Client
 	signTimeout time.Duration
-
-	algorithm types.SigningAlgorithmSpec
-
-	pubKey crypto.PublicKey
+	algorithm   types.SigningAlgorithmSpec
+	pubKey      crypto.PublicKey
 }
 
 func NewSigner(client *kms.Client, keyId string) (*Signer, error) {
-	ctx := context.Background()
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	pubKeypb, err := client.GetPublicKey(ctx, &kms.GetPublicKeyInput{
-		KeyId: &keyId,
-	})
+	desc, err := client.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: &keyId})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get public key: %s", err)
+		return nil, fmt.Errorf("describe key: %w", err)
+	}
+	keySpec := desc.KeyMetadata.KeySpec
+
+	var alg types.SigningAlgorithmSpec
+	switch keySpec {
+	case types.KeySpecMlDsa44, types.KeySpecMlDsa65, types.KeySpecMlDsa87:
+		alg = types.SigningAlgorithmSpecMlDsaShake256
+	default:
+		return nil, fmt.Errorf("unsupported key spec: %s", keySpec)
 	}
 
-	pubKey, err := x509.ParsePKIXPublicKey(pubKeypb.PublicKey)
+	pubKeyPB, err := client.GetPublicKey(ctx, &kms.GetPublicKeyInput{KeyId: &keyId})
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse public key: %s", err)
+		return nil, fmt.Errorf("get public key: %w", err)
+	}
+
+	pubKey, err := parseMLDSAPublicKey(pubKeyPB.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("parse public key: %w", err)
 	}
 
 	return &Signer{
 		keyId:       keyId,
 		client:      client,
 		signTimeout: 15 * time.Second,
-		algorithm:   types.SigningAlgorithmSpecRsassaPkcs1V15Sha256,
+		algorithm:   alg,
 		pubKey:      pubKey,
 	}, nil
 }
 
-func (s *Signer) Public() crypto.PublicKey {
-	return s.pubKey
-}
+func (s *Signer) Public() crypto.PublicKey { return s.pubKey }
 
 func (s *Signer) HashFunc() crypto.Hash {
-	switch s.algorithm {
-	case types.SigningAlgorithmSpecEcdsaSha256,
-		types.SigningAlgorithmSpecRsassaPkcs1V15Sha256:
-		return crypto.SHA256
-	case types.SigningAlgorithmSpecEcdsaSha384,
-		types.SigningAlgorithmSpecRsassaPkcs1V15Sha384:
-		return crypto.SHA384
-	default:
-		return 0
-	}
+	return 0
 }
 
-func (s *Signer) Sign(rand io.Reader, digest []byte, opts crypto.SignerOpts) (signature []byte, err error) {
-	ctx := context.Background()
-	ctx, cancel := context.WithTimeout(ctx, s.signTimeout)
+func (s *Signer) Sign(rand io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), s.signTimeout)
 	defer cancel()
 
 	res, err := s.client.Sign(ctx, &kms.SignInput{
@@ -76,10 +88,8 @@ func (s *Signer) Sign(rand io.Reader, digest []byte, opts crypto.SignerOpts) (si
 		SigningAlgorithm: s.algorithm,
 		MessageType:      types.MessageTypeDigest,
 	})
-
 	if err != nil {
-		return nil, fmt.Errorf("failed to sign: %s", err)
+		return nil, fmt.Errorf("failed to sign: %w", err)
 	}
-
 	return res.Signature, nil
 }
