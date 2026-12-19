@@ -188,8 +188,9 @@ func run(ctx context.Context, signer ssh.Signer, user, host string, port int) er
 		},
 		Timeout: 5 * time.Second,
 		HostKeyAlgorithms: []string{
-			ssh.KeyAlgoMLDSA44Ed25519,
-			ssh.KeyAlgoECDSA384,
+			ssh.KeyAlgoMLDSA44,
+			ssh.KeyAlgoMLDSA65,
+			ssh.KeyAlgoMLDSA87,
 		},
 		KeyExchanges: []string{
 			ssh.KeyExchangeMLKEM768X25519,
